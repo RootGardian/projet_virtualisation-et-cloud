@@ -1,13 +1,156 @@
-# You can override the included template(s) by including variable overrides
-# SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
-# Secret Detection customization: https://docs.gitlab.com/user/application_security/secret_detection/pipeline/configure/
-# Dependency Scanning customization: https://docs.gitlab.com/user/application_security/dependency_scanning/dependency_scanning_sbom/#customizing-analyzer-behavior
-# Container Scanning customization: https://docs.gitlab.com/user/application_security/container_scanning/#customizing-analyzer-behavior
-# Note that environment variables can be set in several places
-# See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
+# =============================================================================
+#  SCAM — Secure Cloud Asset Manager
+#  Pipeline DevSecOps GitLab CI/CD : SAST + Secret Detection + SCA + DAST
+# =============================================================================
+#
+#  Prérequis :
+#   • SAST / Secret Detection / Dependency Scanning : rien à faire (automatique).
+#   • DAST : définir la variable CI/CD « DAST_WEBSITE » dans
+#     GitLab → Settings → CI/CD → Variables.
+#     Ex. : http://192.168.230.50:8080  (VM Proxmox où tourne la stack)
+#
+#  Résultats consultables dans : Secure → Security dashboard / Rapport de MR.
+# =============================================================================
+
 stages:
-- test
+  - test    # SAST, détection de secrets, analyse des dépendances
+  - dast    # DAST (analyse dynamique de l'application en cours d'exécution)
+
+include:
+  # Analyse statique du code source (semgrep + analyseurs Node/JS)
+  - template: Security/SAST.gitlab-ci.yml
+  # Détection de secrets dans le dépôt
+  - template: Security/Secret-Detection.gitlab-ci.yml
+  # Analyse des dépendances (SCA — npm / package-lock.json)
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+  # Analyse dynamique de l'application (DAST navigateur / OWASP ZAP)
+  - template: Security/DAST.gitlab-ci.yml
+
+# -----------------------------------------------------------------------------
+#  Variables globales
+# -----------------------------------------------------------------------------
+variables:
+  # URL de l'application cible pour le DAST.
+  # Surchargée automatiquement si vous définissez la variable CI/CD « DAST_WEBSITE ».
+  DAST_WEBSITE: "http://192.168.230.50:8080"
+
+  # Scan DAST complet : passif + actif (XSS, injections, fuzzing de formulaires…)
+  DAST_FULL_SCAN_ENABLED: "true"
+
+  # Temps d'attente maximum de la cible avant le scan (secondes)
+  DAST_TARGET_AVAILABILITY_TIMEOUT: "180"
+
+# -----------------------------------------------------------------------------
+#  SAST — analyse statique
+#  Les findings sont reportés dans le dashboard, sans bloquer le pipeline.
+# -----------------------------------------------------------------------------
 sast:
   stage: test
-include:
-- template: Security/SAST.gitlab-ci.yml
+  allow_failure: true
+
+# -----------------------------------------------------------------------------
+#  Secret Detection — BLOQUANTE
+#  Tout secret détecté casse le pipeline : à corriger avant merge.
+# -----------------------------------------------------------------------------
+secret_detection:
+  stage: test
+  allow_failure: false
+
+# -----------------------------------------------------------------------------
+#  Dependency Scanning — SCA (audit npm des lockfiles)
+# -----------------------------------------------------------------------------
+dependency_scanning:
+  stage: test
+  allow_failure: true
+
+# -----------------------------------------------------------------------------
+#  DAST — analyse dynamique (navigateur / OWASP ZAP)
+# -----------------------------------------------------------------------------
+dast:
+  stage: dast
+  allow_failure: true
+  variables:
+    DAST_WEBSITE: "$DAST_WEBSITE"
+    DAST_FULL_SCAN_ENABLED: "true"
+
+    # ── AUTHENTIFICATION (l'application est entièrement derrière un login) ──
+    # Sans authentification, seuls la page de login et /api/health sont scannés.
+    # Décommentez et adaptez (le formulaire React n'a pas d'attribut name/id,
+    # on cible donc les champs par sélecteur CSS) :
+    # DAST_AUTH_URL: "$DAST_WEBSITE"
+    # DAST_USERNAME: "admin"
+    # DAST_PASSWORD: "Admin123!"
+    # DAST_USERNAME_FIELD: "input[type=text]"
+    # DAST_PASSWORD_FIELD: "input[type=password]"
+    # DAST_SUBMIT_FIELD: "button[type=submit]"
+    # DAST_AUTH_VERIFICATION_URL: "$DAST_WEBSITE"
+
+    # ── EXCLUSIONS (à ajuster) ──
+    # DAST_EXCLUDE_URLS: ""
+
+# =============================================================================
+#  EXTENSIONS OPTIONNELLES
+# =============================================================================
+#  1) Container Scanning (scan des images Docker) — nécessite un runner
+#     avec Docker-in-Docker + le Container Registry GitLab.
+#
+#     Ajoutez dans « stages » :  - build   (avant test)
+#     Puis décommentez :
+#
+#   - template: Security/Container-Scanning.gitlab-ci.yml
+#
+#   .build_docker: &build_docker
+#     stage: build
+#     image: docker:24
+#     services:
+#       - docker:24-dind
+#     before_script:
+#       - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+#     variables:
+#       DOCKER_TLS_CERTDIR: ""
+#
+#   build-backend:
+#     <<: *build_docker
+#     script:
+#       - docker build -f docker/backend.Dockerfile -t "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA" .
+#       - docker push "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA"
+#
+#   build-frontend:
+#     <<: *build_docker
+#     script:
+#       - docker build -f docker/frontend.Dockerfile -t "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA" .
+#       - docker push "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA"
+#
+#   container_scanning:
+#     stage: test
+#     allow_failure: true
+#     variables:
+#       CS_IMAGE: "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA"
+#
+#  2) DAST en mode « local » : scanner l'app construite dans la pipeline
+#     elle-même (via services) sans VM externe. Nécessite l'extension (1) au préalable.
+#
+#   dast-local:
+#     extends: dast
+#     needs: ["build-backend", "build-frontend"]
+#     services:
+#       - name: postgres:16-alpine
+#         alias: db
+#         variables:
+#           POSTGRES_USER: scam_user
+#           POSTGRES_PASSWORD: "$DB_PASSWORD"
+#           POSTGRES_DB: scam_db
+#       - name: "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA"
+#         alias: backend
+#         variables:
+#           DB_HOST: db
+#           DB_PORT: "5432"
+#           DB_USER: scam_user
+#           DB_PASSWORD: "$DB_PASSWORD"
+#           DB_NAME: scam_db
+#           JWT_SECRET: "$JWT_SECRET"
+#           SEED_ADMIN_PASSWORD: "$DAST_PASSWORD"
+#       - name: "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA"
+#         alias: target
+#     variables:
+#       DAST_WEBSITE: "http://target"
