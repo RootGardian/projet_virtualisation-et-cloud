@@ -1,0 +1,26 @@
+#cloud-config
+users:
+  - name: devops
+    groups: sudo
+    shell: /bin/bash
+    lock_passwd: false
+    passwd: $6$xc6MjmBVejwia79t$IK1Db1nVZuQM2MmmmYONwEzUFwcILy.b0ntUU.kb2EhHg/x8P2vq2zdiOaqgFx4M3uUHl2zJw69MHj9b1tZYb.
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ6FZ6eUSBzjmEhcYwlOhW7tQnfA+QiUvFeec9/0+G9V alber@Bangoura
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - curl
+  - git
+  - ufw
+  - fail2ban
+  - auditd
+  - unattended-upgrades
+  - qemu-guest-agent
+
+runcmd:
+  - systemctl enable --now qemu-guest-agent
+

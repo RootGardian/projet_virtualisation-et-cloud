@@ -1,0 +1,14 @@
+# Never bake .env secrets into Docker images
+.env
+**/.env
+.env.*
+**/.env.*
+!**/.env.example
+
+# Dependencies & build outputs
+node_modules
+**/node_modules
+**/dist
+.git
+*.log
+

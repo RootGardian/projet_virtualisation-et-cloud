@@ -1,0 +1,21 @@
+proxmox_endpoint  = "https://192.168.230.10:8006/"
+proxmox_api_token = "terraform@pam!iac=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+proxmox_node      = "pve"
+
+template_vm_id = 9000
+vm_name        = "scam-staging-k3s"
+vm_id          = 200
+
+cpu_cores    = 2
+memory_mb    = 4096
+disk_size_gb = 30
+datastore_id = "local-lvm"
+
+network_bridge = "vmbr0"
+vm_ip_cidr     = "192.168.230.50/24"
+vm_gateway     = "192.168.230.2"
+
+admin_username       = "devops"
+ssh_public_key       = "ssh-ed25519 AAAA... devops@scam"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+
